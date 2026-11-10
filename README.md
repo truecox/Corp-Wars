@@ -1,104 +1,98 @@
-# Corp Wars — заготовка OPEN//77 сервера (Cyberpunk 2077)
+# CORP WARS · стартовый пакет (Фаза 0 → Фаза 1)
 
-Минимальная, готовая к развёртыванию заготовка dedicated-сервера по документации https://open2077.net/create.
+Скелет гейммод-ресурса для **OPEN//77** по плану работ
+`CORP_WARS_план_работ_сервера.pdf` **v2.0** (гл. 5, 7–8, Приложение B).
+Он не заменяет документацию платформы — он экономит первые вечеры.
 
 ## Что внутри
 
-| Файл / папка | Назначение |
-|--------------|------------|
-| `server.jsonc` | Основная конфигурация сервера (имя, порт, лицензия, ресурсы, БД) |
-| `.env.example` | Пример переменных окружения (SECRETS) |
-| `start.sh` | Скрипт запуска под Linux (systemd / ручной запуск) |
-| `start.ps1` | Скрипт запуска под Windows (PowerShell) |
-| `resources/gamemodes/corp_wars/` | Пример собственного игрового режима (Lua) |
-| `docker-compose.yml` | Опциональный запуск через Docker (сервер + MariaDB) |
-| `sql/init.sql` | Инициализация базы данных |
-
-## Быстрый старт (Linux)
-
-```bash
-# 1. Распакуйте официальный сервер OPEN//77 в эту папку
-#    (скачать: https://open2077.net/host, проверить SHA-256)
-
-# 2. Скопируйте пример переменных
-cp .env.example .env
-# отредактируйте .env — впишите OP77_LICENSE_KEY и пароль БД
-
-# 3. Запустите сервер
-chmod +x start.sh
-./start.sh
+```
+corp_wars/                  гейммод-ресурс
+  open77.lua                манифест (формат документации OPEN//77)
+  shared/config.lua         ВСЕ числа геймплея: 3 корпорации (паритет),
+                            живой фронт (300 очков / тик 30 с / 2,5 ч),
+                            бары, дорога, легендарность + классы, боты 20
+  server/main.lua           ростер, стейт-машина BAR→INVITE→TRAVEL→ROUND (TODO Фазы 1)
+  server/match.lua          цикл фронта: зоны, счёт, late join (TODO Фаз 1–4)
+  client/main.lua           презентация (TODO Фаз 1–2)
+  web/index.html            заготовка HUD: счёт трёх корпораций, таймер
+corp_wars_hud/              WebUI-ресурс экранов (магазин китов и т.п., Фаза 3+)
+DECISIONS.md                дневник решений (14 записей: рамка + живой фронт)
 ```
 
-После первого запуска в браузере откроется мастер первичной настройки (если `server.jsonc` отсутствует или запущен с `--setup`).
+⚠️ Платформа в альфе: **имена API-функций сверять** с актуальной справкой
+(<https://open2077.net/docs/resource-runtime.md>). Референс живого кода —
+`open77_deathmatch`, поставляется вместе с сервером.
 
-## Конфигурация
+## Установка (когда есть сервер и альфа-доступ)
 
-Отредактируйте `server.jsonc`:
+1. Скопировать `corp_wars/` и `corp_wars_hud/` в папку ресурсов сервера
+   (рядом с `open77_*` из комплекта).
+2. Включить оба ресурса в набор сервера (server.jsonc), рядом с
+   `open77_death`, `open77_zones`, `open77_groundcircle`, `open77_voice` —
+   полный список в главе 7 плана.
+3. `git init`, первый коммит — это и есть репозиторий `resources-corp-wars`.
+4. Правишь `shared/config.lua` → сохраняешь → hot-reload подхватывает:
+   это главный цикл разработки на весь проект.
 
-- `identity.name` — имя сервера в листинге
-- `network.publicEndpoint` — внешний адрес:порт (например `play.example.com:11778`)
-- `masterServer.licenseKey` — лучше оставьте `null` и укажите ключ в `.env` (`OP77_LICENSE_KEY`)
-- `resources.load` — список загружаемых ресурсов (`corp_wars` уже добавлен)
+## Чек-лист Фазы 0 (месяц 1, ~50 часов)
 
-## Ресурс `corp_wars`
+- [ ] Заявка на альфа-доступ: аккаунт на open2077.net, команда `/alpha apply`
+      в официальном Discord платформы (текст заявки — ниже).
+- [ ] Лаунчер + игра **билд 2.5 + Phantom Liberty** (Windows 10/11), проверка
+      своего билда; пару вечеров поиграть на чужих серверах — «как выглядит
+      хорошо».
+- [ ] Скачать серверный пакет, пройти first-run: аккаунт, лицензионный ключ
+      в keymaster, server.jsonc, запуск — сервер виден в лаунчере.
+- [ ] Собрать hello-world ресурс по туториалу платформы; освоить hot-reload.
+- [ ] Прочитать доки: *How the platform works*, *Server resources*,
+      *The Lua resource runtime*, *Writing a gamemode*, *Deathmatch*;
+      держать `llms.txt` под рукой.
+- [ ] Положить этот скелет в репозиторий, развернуть DECISIONS.md.
 
-Пример минимального игрового режима с:
-- серверным скриптом (`server/main.lua`)
-- клиентским скриптом (`client/main.lua`)
-- общим конфигом (`shared/config.lua`)
-- регистрацией команды `/cw.test`
+**Definition of Done:** сервер виден в лаунчере и принимает второго игрока;
+hello-ресурс реагирует на команду; hot-reload освоен; структура манифеста понятна.
 
-Чтобы активировать, убедитесь, что `"corp_wars"` присутствует в `resources.load` в `server.jsonc`, затем в консоли сервера или Warden выполните:
+## Текст заявки на альфа-доступ (Discord, канал платформы)
 
-```
-refresh
-ensure corp_wars
-```
+На английском (рекомендую продублировать русский вариант ниже):
 
-## Деплой
+> Hi! I'd like to request alpha access to run a dedicated server. I'm building
+> a session-based PvP gamemode — a "shadow corporate war" in Night City with
+> three factions (Arasaka / Militech / Kang Tao), a persistent control-zone
+> front for up to 100 players (late join, backfilled by 20 bots per team),
+> an economy ported from another tactical shooter's rules, and a light RP
+> layer on top. Solo dev, ~10–15 hrs/week, planning a 12-month roadmap to
+> open alpha. Happy to share devlogs and feedback on the API along the way. Thanks!
 
-### systemd (Linux)
-Создайте `/etc/systemd/system/corpwars.service`:
+По-русски (если канал допускает):
 
-```ini
-[Unit]
-Description=Corp Wars OPEN//77 Server
-After=network.target mariadb.service
+> Привет! Запрашиваю альфа-доступ для своего выделенного сервера. Делаю
+> сессионный PvP-гейммод «теневая корпоративная война»: три стороны
+> (Arasaka / Militech / Kang Tao), живой фронт за зону контроля до 100
+> участников с поздним входом (состав добирают 20 ботов на команду),
+> экономика из тактического шутера-донора и лёгкий RP-слой сверху.
+> Разрабатываю один, 10–15 часов в неделю, горизонт — 12 месяцев до
+> открытой альфы. Готов делиться девлогом и фидбеком по API. Спасибо!
 
-[Service]
-Type=simple
-WorkingDirectory=/opt/corpwars
-ExecStart=/opt/corpwars/start.sh
-Restart=on-failure
-EnvironmentFile=/opt/corpwars/.env
+## Что делать в Фазе 1 (скелет уже здесь)
 
-[Install]
-WantedBy=multi-user.target
-```
-
-### Docker
-```bash
-docker compose up -d
-```
-
-## Порты
-
-| Сервис | Порт | Протокол | Назначение |
-|--------|------|----------|------------|
-| Игра | 11778 | UDP | Клиенты подключаются |
-| Ресурсы (скачивание) | 11779 | TCP | Отдача контента игрокам |
-| Warden (админка) | 11780 | TCP | Локально, через туннель/прокси |
-
-## Безопасность
-
-- Никогда не коммитьте `.env` с реальными ключами в Git.
-- Порт MariaDB (3306) не открывайте во внешнюю сеть.
-- Warden (11780) открывайте только через SSH-туннель, VPN или авторизованный reverse-proxy.
-- Регулярно делайте бэкап базы данных и папки `resources/`.
+1. Сгенерировать штатный шаблон (`scripts/new-resource.ps1`, категория
+   `gamemodes` по умолчанию) и **сверить** со скелетом: структуру файла,
+   способ подключения `shared/config.lua` (у генератора может отличаться).
+2. Изучить исходники `open77_deathmatch` — референс ростера, очереди,
+   инстансов и ELO.
+3. Реализовать по TODO-комментариям в `server/main.lua`:
+   события входа/выхода игроков, спавн в одном из баров (Config.bars),
+   ленивое восстановление ростера после hot-reload, команду `cw.where`.
+4. Дальше — по TODO в `server/match.lua`: заявка в баре → окно дороги
+   (Config.travel) → спавн на респ полигона → FFA-прототип с лестницей
+   ботов 12 → 30 → 60 (DoD Фазы 1). Техспайк: стрельба с пассажирского
+   места машины — риск Фазы 4 снимается рано.
 
 ## Ссылки
 
-- Документация сервера: https://open2077.net/docs/host-a-server
-- Ресурсы (Lua API): https://open2077.net/docs/server-resources
-- Лицензирование: https://open2077.net/docs/server-licensing
-- Загрузка сервера: https://open2077.net/host
+- Платформа: <https://open2077.net/> · доки: <https://open2077.net/docs>
+- План работ: `CORP_WARS_план_работ_сервера.pdf` (гл. 7–8, Приложения B–D)
+- Лор-справка: Четвёртая корпоративная война —
+  <https://cyberpunk.fandom.com/wiki/Fourth_Corporate_War>

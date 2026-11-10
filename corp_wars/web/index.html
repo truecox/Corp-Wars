@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>CORP WARS · HUD (заготовка)</title>
+<style>
+  /* Заготовка HUD в стилистике проекта. Реальный бридж данные<->Lua —
+     по документации WebUI платформы (UI kit, notifications). */
+  html, body { margin: 0; padding: 0; background: transparent;
+               font-family: 'Segoe UI', 'Liberation Sans', sans-serif; }
+  .hud { position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+         display: flex; gap: 14px; align-items: center; }
+  .f { min-width: 150px; padding: 8px 14px; border-radius: 6px; color: #EAF4F8;
+       background: rgba(8, 21, 34, 0.82); border: 1px solid #2A4356;
+       text-align: center; }
+  .f .n { font-size: 13px; letter-spacing: 1px; text-transform: uppercase; opacity: 0.85; }
+  .f .s { font-size: 24px; font-weight: 700; }
+  .f.arasaka  { border-top: 3px solid #D2232A; }
+  .f.militech { border-top: 3px solid #E8862B; }
+  .f.kangtao  { border-top: 3px solid #20B2C8; }
+  .timer { color: #FCEE0A; font-size: 18px; font-weight: 700;
+           background: rgba(8, 21, 34, 0.82); padding: 10px 14px; border-radius: 6px; }
+</style>
+</head>
+<body>
+  <div class="hud">
+    <div class="f arasaka"><div class="n">Arasaka</div><div class="s">0</div></div>
+    <div class="f militech"><div class="n">Militech</div><div class="s">0</div></div>
+    <div class="f kangtao"><div class="n">Kang Tao</div><div class="s">0</div></div>
+    <div class="timer">2:30:00</div>
+  </div>
+  <!-- TODO (Фаза 1–2): счёт (до 300) и таймер (потолок 2,5 ч) приходят из
+       server/match.lua (pushHudUpdate); сюда же — экран закупки кита
+       (Фаза 3) и экран результатов. -->
+</body>
+</html>

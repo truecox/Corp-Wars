@@ -2,21 +2,21 @@
 -- Фрагмент по Приложению B плана работ v2.0; имена API сверять с актуальной
 -- справкой (https://open2077.net/docs/resource-runtime.md).
 
-local Config = require "shared/config"
+local Config = assert(CW_CONFIG, "CW_CONFIG не загружен")
 
 -- Изоляция фронта в собственном routing bucket: игроки разных матчей
 -- не видят друг друга; популяция NPC в bucket выключена. Матч живёт
 -- до 300 очков или 2,5 часа — независимо от того, кто из игроков вошёл/вышел.
 local function startRound(instance)
   for _, playerId in ipairs(instance.players) do
-    Open77.routingBuckets.setPlayer(pid(playerId), instance.bucket)
+    Open77.routingBuckets.setPlayer(CW.pid(playerId), instance.bucket)
     Open77.routingBuckets.setPopulationEnabled(instance.bucket, false)
     Open77.routingBuckets.setLockdownMode(instance.bucket, "relaxed")
   end
   instance.state = "ROUND"
   instance.score = { arasaka = 0, militech = 0, kangtao = 0 }
   instance.zone = pickZone(Config.zone)      -- точка ротации полигона (конфиг зоны)
-  instance.hotZone = shrink(instance.zone, Config.match.hotZoneRadius)
+  instance.hotZone = shrink(instance.zone,Config.zone.hotZoneRadius)
 end
 
 -- Поздний вход: игрок принял заявку в баре, выбрал корпорацию и сам
@@ -25,10 +25,12 @@ end
 local function onArrivedAtRespawn(playerId, faction)
   if not matchRunning() then return end
   releaseBotSlot(faction)            -- бот уступает слот опоздавшему
-  enqueueSpawn(pid(playerId), faction, {
+  enqueueSpawn(CW.pid(playerId), faction, {
     protection = Config.match.spawnProtection,
   })
 end
+
+local function activeInstances() return {} end
 
 -- Тик контроля (30 секунд): доминирующая корпорация получает очки;
 -- в очаге игрок весит x2; позиция выводится из реплицированного

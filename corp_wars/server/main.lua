@@ -12,8 +12,7 @@
 --   * каждый player id проходит tonumber;
 --   * ростер восстанавливается лениво после hot-reload.
 
-local Config = require "shared.config"
-
+local Config = assert(CW_CONFIG, "CW_CONFIG не загружен: проверь порядок shared_script в open77.lua")
 -- ------------------------------------------------------------------ state
 -- Жизненный цикл ИГРОКА — конечный автомат (матч живёт независимо,
 -- до 300 очков или 2,5 часа):
@@ -26,7 +25,7 @@ CW = {
 }
 
 -- ------------------------------------------------------------------ utils
-local function pid(playerId)
+function CW.pid(playerId)
   return tonumber(playerId)
 end
 
@@ -37,6 +36,8 @@ function CW.factionById(id)
   return nil
 end
 
+print(("[corp_wars] конфиг ок: сторон=%d, тик=%dс, потолок=%dс, ботов/команду=%d")
+  :format(#Config.factions, Config.match.tickSeconds, Config.match.timeLimit, Config.bots.perTeam))
 -- ------------------------------------------------------------------ join/leave
 -- TODO (Фаза 1): подписаться на события подключения/отключения игроков
 -- (имена событий — по документации платформы) и вести CW.players:

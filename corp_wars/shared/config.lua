@@ -22,34 +22,27 @@ CW_CONFIG = {
       doctrine = "Нихао!" },
   },
 
-  -- «Живой фронт»: 3 команды, до 100 участников, до 300 очков,
-  -- тик 30 с → потолок 300 тиков = 2,5 часа.
-  match = {
+match = {
     format           = "war",
-    teams            = 3,      -- ВСЕ ТРИ стороны в матче (решение 2026-11-12)
-
-    -- Время (Приложение A)
+    teams            = 3,
+    scoreTarget      = 300,
     tickSeconds      = 30,
-    maxTicks         = 300,    -- жёсткий лимит тиков; timeLimit — производное ниже
-
-    -- Счёт (Приложение A)
-    scoreTarget      = 300,    -- досрочная победа
-    pointsPerTick    = 1,      -- держателю хот-зоны за тик
-    contestedNoScore = true,   -- спорная зона очков не даёт
-
-    -- Состав (Приложение A + решение 2026-11-12)
-    matchSlots       = 102,    -- общий потолок людей в матче
-    serverSlots      = 200,    -- сервер: матч + бары + город (проектное)
-    teamCap          = 34,     -- потолок на команду (34+34+34); общий лимит выше
-    maxHumanDiff     = 2,      -- макс. разница ЖИВЫХ людей между командами
-
-    -- Смерть и возрождение (Приложение A)
+    maxTicks         = 300,
+    timeLimit        = 9000,
+    pointsPerTick    = 1,
+    contestedNoScore = true,
+    maxHumanDiff     = 2,
     respawnSeconds   = 15,
-    buySeconds       = 20,     -- фаза закупки кита при каждом возрождении
-    spawnProtection  = 5.0,    -- снимается выстрелом
-
-    lateJoin         = true,   -- поздний вход: слот бота уступается игроку
-  },
+    matchSlots       = 100,
+    serverSlots      = 200,
+    zoneRadius       = 600.0,
+    hotZoneRadius    = 120.0,
+    hotZoneWeight    = 2,
+    zoneShiftSeconds = 900,
+    buySeconds       = 20,
+    spawnProtection  = 5.0,
+    lateJoin         = true,
+},
 
   -- Боты держат фронт при любом онлайне.
   -- Формула: botsTarget(team) = clamp(perTeam - humans(team), 0, perTeam)

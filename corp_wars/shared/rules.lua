@@ -1,0 +1,126 @@
+-- CORP WARS · ядро правил матча. Чистый Lua, без платформы.
+-- Используется сервером (через CW_RULES) и тестами (через return).
+-- Все функции принимают config как параметр — никаких глобалов внутри.
+
+local Rules = {}
+
+-- ------------------------------------------------------------------
+-- Баланс живых людей (Ф1.2.2)
+-- Правило: после входа разница между макс и мин живых ≤ maxHumanDiff.
+-- Пример: 3/1/1 → заход в команду с 3 → 4/1/1 → разница 3 → нельзя.
+--         3/1/1 → заход в команду с 1 → 3/2/1 → разница 2 → можно.
+-- ------------------------------------------------------------------
+function Rules.canJoinTeam(factionId, counts, config)
+  -- Симулируем вход
+  local simulated = {}
+  for k, v in pairs(counts) do simulated[k] = v end
+  simulated[factionId] = (simulated[factionId] or 0) + 1
+
+  -- Считаем разницу
+  local maxHumans, minHumans = -math.huge, math.huge
+  for _, f in ipairs(config.factions) do
+    local h = simulated[f.id] or 0
+    if h > maxHumans then maxHumans = h end
+    if h < minHumans then minHumans = h end
+  end
+
+  return (maxHumans - minHumans) <= config.match.maxHumanDiff
+end
+
+-- ------------------------------------------------------------------
+-- Боты на команду (Ф1.2.3)
+-- Формула: ботов = max(0, perTeam − живых).
+-- 0 живых → 20 ботов; 20 живых → 0 ботов; 25 живых → 0 ботов.
+-- ------------------------------------------------------------------
+function Rules.botsTarget(humansInTeam, config)
+  local target = config.bots.perTeam - humansInTeam
+  if target < 0 then target = 0 end
+  if target > config.bots.perTeam then target = config.bots.perTeam end
+  return target
+end
+
+-- ------------------------------------------------------------------
+-- Очки за тик (Ф1.1.3)
+-- Если в зоне только одна сторона → она получает pointsPerTick.
+-- Если несколько сторон → спор, никто не получает (при contestedNoScore).
+-- Возвращает factionId или nil.
+-- ------------------------------------------------------------------
+function Rules.tickScore(countsByFaction, config)
+  local leader = nil
+  local leaderCount = 0
+  local contested = false
+
+  for _, f in ipairs(config.factions) do
+    local count = countsByFaction[f.id] or 0
+    if count > 0 then
+      if leader == nil then
+        leader = f.id
+        leaderCount = count
+      elseif count == leaderCount then
+        contested = true
+      elseif count > leaderCount then
+        leader = f.id
+        leaderCount = count
+        contested = false
+      end
+    end
+  end
+
+  if contested and config.match.contestedNoScore then
+    return nil
+  end
+
+  return leader
+end
+
+-- ------------------------------------------------------------------
+-- Исход матча (Ф1.1.4)
+-- Досрочная победа: score ≥ scoreTarget.
+-- Лимит времени: победа по лидерству или ничья.
+-- Возвращает { winner = factionId|nil, reason = "score"|"time"|"time_tie"|"continue" }.
+-- ------------------------------------------------------------------
+function Rules.resolveMatch(scores, config, elapsed)
+  -- Досрочная победа
+  for _, f in ipairs(config.factions) do
+    if (scores[f.id] or 0) >= config.match.scoreTarget then
+      return { winner = f.id, reason = "score" }
+    end
+  end
+
+  -- Лимит времени
+  if elapsed >= config.match.timeLimit then
+    local leader = nil
+    local leaderScore = -1
+    local tie = false
+
+    for _, f in ipairs(config.factions) do
+      local s = scores[f.id] or 0
+      if s > leaderScore then
+        leader = f.id
+        leaderScore = s
+        tie = false
+      elseif s == leaderScore then
+        tie = true
+      end
+    end
+
+    if tie then
+      return { winner = nil, reason = "time_tie" }
+    else
+      return { winner = leader, reason = "time" }
+    end
+  end
+
+  return { winner = nil, reason = "continue" }
+end
+
+-- ------------------------------------------------------------------
+-- Производные значения
+-- ------------------------------------------------------------------
+function Rules.matchDuration(config)
+  return config.match.tickSeconds * config.match.maxTicks
+end
+
+-- Глобал для ресурса (shared_script) и возврат для тестов (dofile)
+CW_RULES = Rules
+return Rules

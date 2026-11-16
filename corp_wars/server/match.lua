@@ -1,85 +1,196 @@
--- CORP WARS · цикл фронта: зона, счёт, изоляция, поздний вход.
--- Фрагмент по Приложению B плана работ v2.0; имена API сверять с актуальной
--- справкой (https://open2077.net/docs/resource-runtime.md).
+-- CORP WARS · контроллер матча (стейт-машина + тики).
+-- МИНИМАЛЬНЫЙ проверяемый срез Ф1 в режиме СИМУЛЯЦИИ: без реальных игроков,
+-- ботов и зоны. Правила — из shared/rules.lua (CW_RULES), покрыты тестами.
 
 local Config = assert(CW_CONFIG, "CW_CONFIG не загружен")
+local Rules  = assert(CW_RULES, "CW_RULES не загружен: добавь shared/rules.lua в манифест")
 
--- Изоляция фронта в собственном routing bucket: игроки разных матчей
--- не видят друг друга; популяция NPC в bucket выключена. Матч живёт
--- до 300 очков или 2,5 часа — независимо от того, кто из игроков вошёл/вышел.
-local function startRound(instance)
-  for _, playerId in ipairs(instance.players) do
-    Open77.routingBuckets.setPlayer(CW.pid(playerId), instance.bucket)
-    Open77.routingBuckets.setPopulationEnabled(instance.bucket, false)
-    Open77.routingBuckets.setLockdownMode(instance.bucket, "relaxed")
-  end
-  instance.state = "ROUND"
-  instance.score = { arasaka = 0, militech = 0, kangtao = 0 }
-  instance.zone = pickZone(Config.zone)      -- точка ротации полигона (конфиг зоны)
-  instance.hotZone = shrink(instance.zone,Config.zone.hotZoneRadius)
-end
+local Match = {}
+CW.match = Match
 
--- Поздний вход: игрок принял заявку в баре, выбрал корпорацию и сам
--- доехал до респ полигона. По прибытии занимает слот бота; вышедшего
--- игрока замещает бот — фронт не пустеет.
-local function onArrivedAtRespawn(playerId, faction)
-  if not matchRunning() then return end
-  releaseBotSlot(faction)            -- бот уступает слот опоздавшему
-  enqueueSpawn(CW.pid(playerId), faction, {
-    protection = Config.match.spawnProtection,
-  })
-end
+Match.current = nil   -- текущий матч или nil (состояние IDLE)
 
-local function activeInstances() return {} end
+-- ------------------------------------------------------------------ helpers
 
--- Тик контроля (30 секунд): доминирующая корпорация получает очки;
--- в очаге игрок весит x2; позиция выводится из реплицированного
--- состояния сервера (не спрашивается у клиента), с grace-окном.
-CreateThread(function()
-  while true do
-    Wait(Config.match.tickSeconds * 1000)
-    for _, instance in pairs(activeInstances()) do
-      if instance.state == "ROUND" then
-        local counts = countPlayersInZone(instance)  -- очаг: вес x2
-        local leader = leadingFaction(counts)
-        if leader then
-          instance.score[leader] = instance.score[leader] + 1
-          pushHudUpdate(instance)                    -- WebUI: счёт и таймер
-          if instance.score[leader] >= Config.match.scoreTarget then
-            finishMatch(instance, leader)            -- 300 очков: выплаты, XP, ELO
-          end
-        end
-        maybeRotateZone(instance)   -- ротация зоны каждые zoneShiftSeconds
-        if instance.elapsed >= Config.match.timeLimit then
-          finishMatch(instance, leadingFactionTotal(instance)) -- 2,5 часа
-        end
-      end
+local function scoreToString(m)
+    local parts = {}
+    for faction, score in pairs(m.score) do
+        parts[#parts + 1] = ("%s=%d"):format(faction, score)
     end
-  end
+    table.sort(parts)
+    return table.concat(parts, " ")
+end
+
+-- Конфиг с переопределениями текущего матча (для ускоренного теста).
+-- Возвращает копию, чтобы не менять глобальный CW_CONFIG.
+local function effectiveConfig()
+    local m = Match.current
+    if not m then return Config end
+    local eff = { factions = Config.factions, bots = Config.bots }
+    eff.match = {}
+    for k, v in pairs(Config.match) do eff.match[k] = v end
+    for k, v in pairs(m.params or {}) do eff.match[k] = v end
+    eff.match.timeLimit = eff.match.tickSeconds * eff.match.maxTicks
+    return eff
+end
+
+-- СИМУЛЯЦИЯ присутствия сторон в зоне. Заглушка до реальной зоны/игроков:
+-- в зоне только simLeader. Позже заменить на countPlayersInZone (Ф1.3.1).
+local function simulatedCounts(cfg)
+    local counts = {}
+    for _, f in ipairs(cfg.factions) do counts[f.id] = 0 end
+    counts[Match.current.simLeader] = 3
+    return counts
+end
+
+-- ------------------------------------------------------------------ lifecycle
+
+function Match.create(params)
+    if Match.current then return nil, "match_already_running" end
+    params = params or {}
+
+    local tickSeconds = params.tickSeconds or Config.match.tickSeconds
+    local scoreTarget = params.scoreTarget or Config.match.scoreTarget
+    local maxTicks    = params.maxTicks or Config.match.maxTicks
+    local simLeader   = params.simLeader or Config.factions[1].id
+
+    if not (CW.db and CW.db.handle) then
+        print("[cw.match] ВНИМАНИЕ: БД не готова, матч создаётся без записи")
+    end
+
+    -- Матч создан (Ф2.5.1).
+    local matchId
+    if CW.db and CW.db.handle then
+        matchId = CW.db.handle.insert.await(
+            "INSERT INTO matches (arena, started_at, ticks) VALUES (?, ?, 0)",
+            { params.arena or "test_sim", math.floor(Open77.time.unix()) })
+    end
+
+    Match.current = {
+        id        = matchId,
+        state     = "ACTIVE",   -- TODO Ф1.1.1: добавить COUNTDOWN перед стартом
+        ticks     = 0,
+        elapsed   = 0,
+        score     = {},
+        simLeader = simLeader,
+        params    = { tickSeconds = tickSeconds, scoreTarget = scoreTarget, maxTicks = maxTicks },
+        startedAt = math.floor(Open77.time.unix()),
+    }
+    for _, f in ipairs(Config.factions) do
+        Match.current.score[f.id] = 0
+    end
+
+    print(("[cw.match] создан id=%s tick=%ds target=%d maxTicks=%d simLeader=%s")
+        :format(tostring(matchId), tickSeconds, scoreTarget, maxTicks, simLeader))
+    return Match.current
+end
+
+function Match.finish(result)
+    local m = Match.current
+    if not m or m.state ~= "ACTIVE" then return end
+    m.state = "ENDED"
+
+    print(("[cw.match] завершён id=%s winner=%s reason=%s ticks=%d score={%s}")
+        :format(tostring(m.id), tostring(result.winner), result.reason, m.ticks, scoreToString(m)))
+
+    -- Исход в БД (Ф1.6.3, Ф2.5.1).
+    if CW.db and CW.db.handle and m.id then
+        CW.db.handle.update.await(
+            "UPDATE matches SET ended_at=?, winner=?, reason=?, ticks=? WHERE id=?",
+            { math.floor(Open77.time.unix()), result.winner, result.reason, m.ticks, m.id })
+        for faction, score in pairs(m.score) do
+            CW.db.handle.insert.await(
+                "INSERT INTO match_scores (match_id, faction, score) VALUES (?, ?, ?)",
+                { m.id, faction, score })
+        end
+    end
+
+    -- TODO (Фаза 2/3): выплаты, XP, ELO, уведомления игроков.
+    Match.reset()
+end
+
+function Match.reset()
+    Match.current = nil
+end
+
+-- Один тик активного матча.
+local function doTick()
+    local m = Match.current
+    if not m or m.state ~= "ACTIVE" then return end
+    local cfg = effectiveConfig()
+
+    m.ticks   = m.ticks + 1
+    m.elapsed = m.elapsed + cfg.match.tickSeconds
+
+    -- Кто держит зону (симуляция; позже — countPlayersInZone, Ф1.3.1).
+    local counts = simulatedCounts(cfg)
+    local leader = Rules.tickScore(counts, cfg)
+    if leader then
+        m.score[leader] = (m.score[leader] or 0) + (cfg.match.pointsPerTick or 1)
+    end
+
+    print(("[cw.match] тик=%d/%d elapsed=%ds leader=%s score={%s}")
+        :format(m.ticks, cfg.match.maxTicks, m.elapsed, tostring(leader), scoreToString(m)))
+
+    -- Исход: досрочная победа или лимит времени.
+    local result = Rules.resolveMatch(m.score, cfg, m.elapsed)
+    if result.reason ~= "continue" then
+        Match.finish(result)
+    end
+end
+
+-- ------------------------------------------------------------------ tick loop
+-- Один постоянный поток: полный тик, когда матч активен; иначе проверка раз в секунду.
+CreateThread(function()
+    while true do
+        local m = Match.current
+        if m and m.state == "ACTIVE" then
+            local cfg = effectiveConfig()
+            Wait(cfg.match.tickSeconds * 1000)
+            doTick()
+        else
+            Wait(1000)
+        end
+    end
 end)
 
--- TODO (Фаза 1):
---   * события подключения/отключения: спавн в одном из баров (Config.bars),
---     слот вышедшего замещается ботом;
---   * заявка в баре: интент «хочу матч за корпорацию X» → окно дороги
---     (Config.travel.window) → onArrivedAtRespawn;
---   * телепорт-страховка при застревании в пути.
---
--- TODO (Фаза 2):
---   * pickZone/shrink/maybeRotateZone — по rotationPoints полигона;
---   * countPlayersInZone — world queries по позиции + вес очага;
---   * релейные вышки: удержание копит фрагменты кода, собранный код
---     смещает очаг к вышке на 60 секунд;
---   * боты играют ту же формулу (лестница масштабов 12 → 30 → 60).
---
--- TODO (Фаза 3 — экономика): finishMatch считает
---   * вход в зону 250 / присутствие 160 за тик 30 с (в очаге x2);
---   * реанимация 300 / доставка 200 / подавление 150;
---   * бонус места 1000/700/400; возврат 0.9x стоимости кита при гибели;
---   * легендарность + классы (двухъярусная прогрессия, см. config);
---   * всё через единый транзакционный модуль с логом в SQLite.
---
--- TODO (Фаза 4 — полигон и техника):
---   * NCWE-структуры полигона и вариативные модули раскладки;
---   * аренда машин/БТР у корпорации (паритет статов);
---   * нагрузочный тест «100 слотов + 60 ботов + техника + зрители».
+-- ------------------------------------------------------------------ commands
+-- Админ-команды (Ф1.6.1). Пока без ACL — добавим, когда подключим игроков.
+RegisterCommand("cw.match", function(source, args)
+    CreateThread(function()
+        local sub = args[1]
+        if sub == "start" then
+            local tickSeconds = tonumber(args[2]) or 2
+            local scoreTarget = tonumber(args[3]) or 10
+            local simLeader   = args[4] or nil
+            local m, err = Match.create({
+                tickSeconds = tickSeconds,
+                scoreTarget = scoreTarget,
+                simLeader   = simLeader,
+                arena       = "test_sim",
+            })
+            if not m then
+                print(("[cw.match] не создан: %s"):format(tostring(err)))
+            end
+        elseif sub == "status" then
+            local m = Match.current
+            if not m then
+                print("[cw.match] матча нет (IDLE)")
+            else
+                print(("[cw.match] state=%s ticks=%d elapsed=%ds score={%s}")
+                    :format(m.state, m.ticks, m.elapsed, scoreToString(m)))
+            end
+        elseif sub == "stop" then
+            if Match.current then
+                Match.finish({ winner = nil, reason = "abandoned" })
+                print("[cw.match] матч остановлен вручную")
+            else
+                print("[cw.match] матча нет")
+            end
+        else
+            print("[cw.match] использование: cw.match start [tick] [target] [leader] | status | stop")
+        end
+    end)
+end, false)   -- TODO Ф1.6.1: сделать restricted + ACL (command.cw.match)
+
+print("[corp_wars] контроллер матча готов: cw.match start [tick] [target] [leader]")

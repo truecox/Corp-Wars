@@ -53,3 +53,60 @@ print(("[corp_wars] конфиг ок: сторон=%d, тик=%dс, потол�
 -- Пример ожидаемого вывода:
 --   cw.where -> player=7 phase=ROUND faction=arasaka instance=2 bucket=5
 --               score={arasaka=190,militech=185,kangtao=170} wallet=19450
+
+-- ---------------------------------------------------------------
+-- Ф0.3.3: cw.where — команда → ответ → запись в БД → строка в HUD
+-- ---------------------------------------------------------------
+
+RegisterCommand("cw.where", function(source, args, rawCommand)
+    local playerId = source
+    if playerId == 0 then
+        print("[cw.where] команда работает только от игрока")
+        return
+    end
+    CreateThread(function()
+        if not CW.db or not CW.db.handle then
+            print("[cw.where] БД ещё не готова")
+            return
+        end
+
+        -- Прочный идентификатор платформы (для персистентности).
+        local userId
+        local ok, ident = pcall(function() return Open77.players.identity(playerId) end)
+        if ok and ident and ident.userId then
+            userId = ident.userId
+        else
+            userId = ("session_%d"):format(playerId)   -- заглушка до Ф1
+            print(("[cw.where] identity недоступен, использую %s"):format(userId))
+        end
+
+        local player = CW.db.getOrCreatePlayer(userId, ("player_%d"):format(playerId))
+        if not player then
+            print("[cw.where] не удалось получить/создать игрока")
+            return
+        end
+
+        -- Заглушки состояния матча (наполнятся в Ф1).
+        local phase, faction = "BAR", "arasaka"
+
+        print(("[cw.where] player=%d id=%d money=%d legendary_xp=%d faction=%s phase=%s")
+            :format(playerId, player.id, player.money, player.legendary_xp, faction, phase))
+
+        -- Диагностическая запись в журнал: доказывает, что ledger живой.
+        CW.db.ledger(player.id, 0, "cw.where", nil)
+
+        local s = CW.db.stats()
+        print(("[cw.where] БД: игроков=%d матчей=%d записей_журнала=%d")
+            :format(s.players, s.matches, s.ledger))
+
+        Open77.notifications.send(playerId, {
+            type = "info",
+            title = "CORP WARS",
+            message = ("Эдди: %d · Легендарность: %d"):format(player.money, player.legendary_xp),
+            durationMs = 5000,
+            position = "top_right",
+        })
+    end)
+end, false)
+
+print("[corp_wars] команда /cw.where зарегистрирована")

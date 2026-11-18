@@ -5,7 +5,13 @@ local Economy = {}
 local floor = math.floor
 
 -- Эти поступления не считаются «заработком» для процентной премии.
+-- Выкуп — перевод денег между игроками (у поднявшего это bribeIn, в bonusBase
+-- он не входит; у нокнутого списание и так не учитывается).
 local NOT_EARNING = { surviveRefund = true, endBonus = true, bribeIn = true }
+
+-- Возвратный пул жизни: сумма денег, реально списанных с кошелька на закупки
+-- этой жизни. Не смешивать с life.refundable — там «возвращаемое» (по цене).
+local function refundPool(w) return math.min(w.life.spent, w.life.refundable) end
 
 function Economy.newWallet(config, seed)
     local start = seed
@@ -14,7 +20,8 @@ function Economy.newWallet(config, seed)
         money = start, seed = start,
         earned = 0, spent = 0, bonusBase = 0,
         ledger = {}, flags = {}, counters = {},
-        life = { id = 1, spent = 0, earned = 0, refundable = 0, zoneEntryPaid = false },
+        life = { id = 1, spent = 0, earned = 0, refundable = 0, zoneEntryPaid = false,
+                 bought = {}, maxdocCount = 0, medkitCharges = 0, defibCharges = 0 },
         participation = 0,
         lastInputAt = 0,
         combatUntil = 0,
@@ -71,7 +78,8 @@ end
 function Economy.itemPrice(config, defId, w)
     local def = config.items and config.items[defId]
     if not def then return nil, "unknown_item" end
-    if def.firstFreePerLife and ((w.life.bought[defId] or 0) == 0) then return 0 end
+    local boughtThisLife = w.life.bought and w.life.bought[defId] or 0
+    if def.firstFreePerLife and boughtThisLife == 0 then return 0 end
     return def.price or 0
 end
 
@@ -84,16 +92,39 @@ function Economy.buyItem(w, config, defId, opts)
     if price > 0 then
         local e, cerr = Economy.charge(w, defId, price, { refundable = true, key = opts.key })
         if not e then return nil, cerr end
+    else
+        -- нулевая цена: запись в ledger обязательна — «пополнений нет» ≠ «транзакций нет»
+        local e, cerr = Economy.apply(w, defId, 0, { key = opts.key })
+        if not e and cerr ~= "invalid_amount" then return nil, cerr end
     end
     w.life.bought[defId] = (w.life.bought[defId] or 0) + 1
     return price
 end
 
 -- Техника уничтожена → выпадает из возвратного пула.
+-- amount — СТОИМОСТЬ, списанная с кошелька при покупке (не «цена предмета»):
+-- иначе бесплатный MaxDoc унёс бы из пула 500 эдди, которых игрок не платил.
 function Economy.markLost(w, amount)
     if type(amount) ~= "number" or amount < 0 then return nil, "invalid_amount" end
     w.life.refundable = math.max(0, w.life.refundable - amount)
     return true
+end
+
+-- ------------------------------------------------------------------ заряды медиков
+
+-- Аптечка/деф живут счётчиками жизни; покупка экземпляра — через Items/Economy.buyItem.
+function Economy.useMedkitCharge(w)
+    local c = w.life.medkitCharges or 0
+    if c <= 0 then return nil, "empty" end
+    w.life.medkitCharges = c - 1
+    return w.life.medkitCharges
+end
+
+function Economy.useDefibCharge(w)
+    local c = w.life.defibCharges or 0
+    if c <= 0 then return nil, "empty" end
+    w.life.defibCharges = c - 1
+    return w.life.defibCharges
 end
 
 -- Новая жизнь (респавн): возвратный пул и вход в зону обнуляются.
@@ -101,6 +132,7 @@ function Economy.newLife(w)
     w.life = {
         id = w.life.id + 1, spent = 0, earned = 0, refundable = 0,
         zoneEntryPaid = false, bought = {},
+        maxdocCount = 0, medkitCharges = 0, defibCharges = 0,
     }
     w.bribe = 0
     return w.life.id
@@ -156,6 +188,7 @@ function Economy.transportFighter(w, config, opts) return pay(w, config, "transp
 function Economy.transportPallet(w, config, opts)  return pay(w, config, "transportPallet", opts) end
 
 -- Реанимация: hand | maxdoc | medkit | defib.
+-- Расходники проверяются ЗДЕСЬ же: нет заряда — нет и выплаты (иначе дыра в балансе).
 function Economy.revive(w, config, method, opts)
     opts = opts or {}
     local tier = config.economy.revive and config.economy.revive[method]
@@ -248,7 +281,7 @@ function Economy.resetParticipation(w) w.participation = 0 end
 
 -- ------------------------------------------------------------------ итог матча
 -- Досрочный выход. Возврат закупа только если игрок физически в штаб-квартире:
--- «закупился и передумал» не должно стоить денег. Гейт участия здесь не applies —
+-- «закупился и передумал» не должно стоить денег. Гейт участия здесь не применяется —
 -- это отмена покупки, а не награда.
 function Economy.leaveMatch(w, config, opts)
     opts = opts or {}
@@ -260,158 +293,8 @@ function Economy.leaveMatch(w, config, opts)
         key = opts.key or ("leaveRefund:" .. w.life.id),
     })
     return { refund = e and amount or 0 }
-end-- в newLife, в таблицу life добавить: maxdocBought = 0, medkitCharges = 0
-
-function Economy.buyMedkit(w, config, opts)
-    opts = opts or {}
-    local price = config.economy.medkitPrice or 0
-    if price > 0 then
-        local e, err = Economy.charge(w, "medkit", price, { refundable = true, key = opts.key })
-        if not e then return nil, err end
-    end
-    w.life.medkitCharges = config.economy.medkitCharges or 5
-    return w.life.medkitCharges
 end
 
-function Economy.useMedkitCharge(w)
-    local c = w.life.medkitCharges or 0
-    if c <= 0 then return nil, "empty" end
-    w.life.medkitCharges = c - 1
-    return w.life.medkitCharges
-end-- в newLife, в таблицу life добавить: maxdocBought = 0, medkitCharges = 0
-
--- Выплата за поднятие. Предмет и заряд проверяет Items ДО вызова.
-function Economy.revive(w, config, method, opts)
-    opts = opts or {}
-    local tier = config.economy.revive and config.economy.revive[method]
-    if not tier then return nil, "unknown_method" end
-    local mult = opts.hotZone and (config.zone.hotZoneMoneyMult or 1) or 1
-    return Economy.apply(w, "revive", floor(tier.reward * mult), {
-        tick = opts.tick, key = opts.key, note = method,
-    })
-end
-
--- Первый MaxDoc за жизнь бесплатный, дальше по 500.
-function Economy.maxdocPrice(config, boughtThisLife)
-    if (boughtThisLife or 0) == 0 then return 0 end
-    return config.economy.maxdocPrice or 500
-end
-
-function Economy.buyMaxDoc(w, config, opts)
-    opts = opts or {}
-    local price = Economy.maxdocPrice(config, w.life.maxdocBought)
-    if price > 0 then
-        local e, err = Economy.charge(w, "maxdoc", price, { refundable = true, key = opts.key })
-        if not e then return nil, err end
-    end
-    w.life.maxdocBought = (w.life.maxdocBought or 0) + 1
-    return w.life.maxdocBought, price
-end
-
--- Первый MaxDoc за жизнь бесплатный, дальше по 500.
-function Economy.maxdocPrice(config, boughtThisLife)
-    if (boughtThisLife or 0) == 0 then return 0 end
-    return config.economy.maxdocPrice or 500
-end
-
-function Economy.buyMaxDoc(w, config, opts)
-    opts = opts or {}
-    local price = Economy.maxdocPrice(config, w.life.maxdocBought)
-    if price > 0 then
-        local e, err = Economy.charge(w, "maxdoc", price, { refundable = true, key = opts.key })
-        if not e then return nil, err end
-    end
-    w.life.maxdocBought = (w.life.maxdocBought or 0) + 1
-    return w.life.maxdocBought, price
-end
-
-function Economy.buyMedkit(w, config, opts)
-    opts = opts or {}
-    local price = config.economy.medkitPrice or 0
-    if price > 0 then
-        local e, err = Economy.charge(w, "medkit", price, { refundable = true, key = opts.key })
-        if not e then return nil, err end
-    end
-    w.life.medkitCharges = config.economy.medkitCharges or 5
-    return w.life.medkitCharges
-end
-
-function Economy.useMedkitCharge(w)
-    local c = w.life.medkitCharges or 0
-    if c <= 0 then return nil, "empty" end
-    w.life.medkitCharges = c - 1
-    return w.life.medkitCharges
-end-- в newLife, в таблицу life добавить: maxdocBought = 0, medkitCharges = 0
-
--- Первый MaxDoc за жизнь бесплатный, дальше по 500.
-function Economy.maxdocPrice(config, boughtThisLife)
-    if (boughtThisLife or 0) == 0 then return 0 end
-    return config.economy.maxdocPrice or 500
-end
-
-function Economy.buyMaxDoc(w, config, opts)
-    opts = opts or {}
-    local price = Economy.maxdocPrice(config, w.life.maxdocBought)
-    if price > 0 then
-        local e, err = Economy.charge(w, "maxdoc", price, { refundable = true, key = opts.key })
-        if not e then return nil, err end
-    end
-    w.life.maxdocBought = (w.life.maxdocBought or 0) + 1
-    return w.life.maxdocBought, price
-end
-
-function Economy.buyMedkit(w, config, opts)
-    opts = opts or {}
-    local price = config.economy.medkitPrice or 0
-    if price > 0 then
-        local e, err = Economy.charge(w, "medkit", price, { refundable = true, key = opts.key })
-        if not e then return nil, err end
-    end
-    w.life.medkitCharges = config.economy.medkitCharges or 5
-    return w.life.medkitCharges
-end
-
-function Economy.useMedkitCharge(w)
-    local c = w.life.medkitCharges or 0
-    if c <= 0 then return nil, "empty" end
-    w.life.medkitCharges = c - 1
-    return w.life.medkitCharges
-end-- в newLife, в таблицу life добавить: maxdocBought = 0, medkitCharges = 0
-
--- Первый MaxDoc за жизнь бесплатный, дальше по 500.
-function Economy.maxdocPrice(config, boughtThisLife)
-    if (boughtThisLife or 0) == 0 then return 0 end
-    return config.economy.maxdocPrice or 500
-end
-
-function Economy.buyMaxDoc(w, config, opts)
-    opts = opts or {}
-    local price = Economy.maxdocPrice(config, w.life.maxdocBought)
-    if price > 0 then
-        local e, err = Economy.charge(w, "maxdoc", price, { refundable = true, key = opts.key })
-        if not e then return nil, err end
-    end
-    w.life.maxdocBought = (w.life.maxdocBought or 0) + 1
-    return w.life.maxdocBought, price
-end
-
-function Economy.buyMedkit(w, config, opts)
-    opts = opts or {}
-    local price = config.economy.medkitPrice or 0
-    if price > 0 then
-        local e, err = Economy.charge(w, "medkit", price, { refundable = true, key = opts.key })
-        if not e then return nil, err end
-    end
-    w.life.medkitCharges = config.economy.medkitCharges or 5
-    return w.life.medkitCharges
-end
-
-function Economy.useMedkitCharge(w)
-    local c = w.life.medkitCharges or 0
-    if c <= 0 then return nil, "empty" end
-    w.life.medkitCharges = c - 1
-    return w.life.medkitCharges
-end
 -- opts: place (1..3), downed, participationSeconds, matchId
 function Economy.endMatch(w, config, opts)
     opts = opts or {}
@@ -433,12 +316,13 @@ function Economy.endMatch(w, config, opts)
     end
 
     -- Возврат закупа последней жизни: не нокнут И гейт участия пройден.
+    local enough = played >= config.match.minParticipationSeconds
     if opts.downed then
         result.refundSkipped = "downed"
     elseif not enough then
         result.refundSkipped = "participation_gate"
     elseif w.life.refundable > 0 then
-        local amount = floor(w.life.refundable * (config.economy.surviveRefund or 1))
+        local amount = floor(refundPool(w) * (config.economy.surviveRefund or 1))
         if amount > 0 then
             local e = Economy.apply(w, "surviveRefund", amount, {
                 key = opts.matchId and ("refund:" .. opts.matchId) or nil,

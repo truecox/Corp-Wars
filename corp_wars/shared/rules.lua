@@ -41,8 +41,9 @@ end
 
 -- ------------------------------------------------------------------
 -- Очки за тик (Ф1.1.3)
--- Если в зоне только одна сторона → она получает pointsPerTick.
--- Если несколько сторон → спор, никто не получает (при contestedNoScore).
+-- Лидер по взвешенному присутствию получает очко; равенство лидеров — спор,
+-- никто не получает (при contestedNoScore).
+-- Пуль пустой зоны возвращает nil независимо от contestedNoScore.
 -- Возвращает factionId или nil.
 -- ------------------------------------------------------------------
 function Rules.tickScore(countsByFaction, config)
@@ -65,6 +66,9 @@ function Rules.tickScore(countsByFaction, config)
       end
     end
   end
+
+  -- Пустая зона: спора нет, но и начислять некому.
+  if not leader then return nil end
 
   if contested and config.match.contestedNoScore then
     return nil
@@ -156,9 +160,10 @@ function Rules.playerJoin(factionId, comp, config)
 end
 
 -- Живой игрок выходит из команды: его замещает бот (Ф1.2.3).
--- Возвращает список действий для сервера.
+-- Возвращает список действий для сервера. Неизвестная сторона — пустой список.
 function Rules.playerLeave(factionId, comp, config)
     local actions = {}
+    if not comp.humans[factionId] then return actions end
     if comp.humans[factionId] > 0 then
         comp.humans[factionId] = comp.humans[factionId] - 1
     end

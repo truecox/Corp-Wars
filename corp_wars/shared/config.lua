@@ -94,8 +94,58 @@ match = {
     kitRefund      = 0.9,     -- ВНИМАНИЕ: Приложение A говорит о возврате ДЕНЕГ
                               -- при смерти, а не стоимости кита. Уточнить в Ф2.4.1.
     bribeStep      = 50,
-  },
 
+  },
+  items = {
+    maxdoc = {
+        name = "MaxDoc", kind = "medical",
+        charges = 1,                    -- одноразовый
+        price = 500,
+        firstFreePerLife = true,        -- первый за жизнь бесплатно
+        reviveMethod = "maxdoc",
+        lootable = true,
+    },
+    medkit = {
+        name = "Аптечка", kind = "medical",
+        charges = 5,                    -- кончается и исчезает
+        price = 800,                      -- [УТОЧНИТЬ] цена в штабе
+        reviveMethod = "medkit",
+        lootable = true,
+    },
+    defib = {
+        name = "Дефибриллятор", kind = "medical",
+        charges = 10,
+        price = 1200,                      -- [УТОЧНИТЬ] цена в штабе
+        reviveMethod = "defib",
+        lootable = true,
+    },
+},
+  -- Логистика: штаб-квартира, грузы, передовая база (решения Q32–Q33)
+logistics = {
+    deferred           = true,
+    hqDistanceFromZone = 1500,
+    hqRadius           = 100,    -- [УТОЧНИТЬ] радиус безопасной зоны штаба
+    fob = {
+        price              = 7500,   -- эдди за предмет F.O.B.
+        size               = 25,     -- сторона квадрата, м
+        storageCap         = 30000,  -- на каждый из 4 видов реса
+        unpackSeconds      = 15,
+        hackSeconds        = 40,
+        hackBreaksOnMove   = true,   -- отход прерывает взлом
+        hackBreaksOnDamage = false,  -- урон НЕ прерывает
+        maxPerFaction      = nil,    -- лимита на количество нет
+        noOverlap          = true,   -- квадраты 25 м не должны пересекаться
+    },
+    cargo = {
+        -- 25 поддонов заполняют склад ровно (30000 / 1200)
+        palletUnits = { materials = 1200, fuel = 1200, parts = 1200, ammo = 1200 },
+        -- ящики (патроны, аптечки) — отложены
+    },
+    build = {
+        -- Цены построек владелец задаст позже.
+        hotZoneMagnet = { fuel = 0 },  -- притягивает очаг к себе; дальние планы
+    },
+},
   vehicles = {
     carRent = 800,
     apcRent = 1800,  -- Ф4+

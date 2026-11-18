@@ -117,6 +117,68 @@ print("=== Производные значения ===")
 assert_eq(Rules.matchDuration(config), 9000, "30 * 300 = 9000 секунд")
 
 -- ------------------------------------------------------------------
+print("=== Состав: вытеснение ботов (Ф1.2.3) ===")
+-- ------------------------------------------------------------------
+
+local comp = Rules.newComposition(config)
+assert_eq(comp.bots.arasaka, 20, "новая композиция: 20 ботов на сторону")
+assert_eq(comp.humans.arasaka, 0, "новая композиция: 0 живых")
+
+-- Игрок заходит в arasaka → живых 1, ботов 19 (один вытеснен)
+local ok, err, actions = Rules.playerJoin("arasaka", comp, config)
+assert_eq(ok, true, "первый игрок может зайти")
+assert_eq(comp.humans.arasaka, 1, "живых в arasaka стало 1")
+assert_eq(comp.bots.arasaka, 19, "ботов в arasaka стало 19")
+assert_eq(#actions, 1, "одно действие: убрать бота")
+assert_eq(actions[1].type, "despawnBot", "действие despawnBot")
+
+-- Игрок выходит → живых 0, ботов снова 20 (замещение)
+actions = Rules.playerLeave("arasaka", comp, config)
+assert_eq(comp.humans.arasaka, 0, "живых в arasaka стало 0")
+assert_eq(comp.bots.arasaka, 20, "ботов в arasaka снова 20")
+assert_eq(#actions, 1, "одно действие: добавить бота")
+assert_eq(actions[1].type, "spawnBot", "действие spawnBot")
+
+-- При 20 живых ботов нет, и выход одного живого возвращает одного бота
+local comp20 = Rules.newComposition(config)
+for i = 1, 20 do
+    Rules.playerJoin("arasaka", comp20, config)
+end
+assert_eq(comp20.humans.arasaka, 20, "20 живых в arasaka")
+assert_eq(comp20.bots.arasaka, 0, "при 20 живых ботов 0")
+Rules.playerLeave("arasaka", comp20, config)
+assert_eq(comp20.humans.arasaka, 19, "после выхода живых 19")
+assert_eq(comp20.bots.arasaka, 1, "после выхода ботов снова 1")
+
+-- ------------------------------------------------------------------
+print("=== Состав: баланс живых при входе (Ф1.2.2) ===")
+-- ------------------------------------------------------------------
+
+local compB = Rules.newComposition(config)
+compB.humans.arasaka  = 3
+compB.humans.militech = 1
+compB.humans.kangtao  = 1
+
+-- В команду с 3 при 1/1 → станет 4/1/1, разница 3 → нельзя
+local okB = Rules.playerJoin("arasaka", compB, config)
+assert_eq(okB, false, "нельзя зайти в команду с 3 при 1/1")
+
+-- В команду с 1 при 3/1 → станет 3/2/1, разница 2 → можно
+local okC = Rules.playerJoin("militech", compB, config)
+assert_eq(okC, true, "можно зайти в команду с 1 при 3/1")
+
+-- ------------------------------------------------------------------
+print("=== Состав: метрики (Ф1.6.3) ===")
+-- ------------------------------------------------------------------
+
+local compM = Rules.newComposition(config)
+Rules.playerJoin("arasaka", compM, config)
+Rules.playerJoin("militech", compM, config)
+local humans, bots = Rules.compositionTotals(compM)
+assert_eq(humans, 2, "всего живых 2")
+assert_eq(bots, 58, "всего ботов 58 (60 − 2 вытеснённых)")
+
+-- ------------------------------------------------------------------
 print("")
 print(string.format("Пройдено: %d, Провалено: %d", passed, failed))
 if failed > 0 then

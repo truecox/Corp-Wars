@@ -4,7 +4,7 @@ exclude_files = { "**/data/**", "**/web/**", "open2077/**" }
 ignore = { "212" }       -- неиспользуемые аргументы колбэков
 
 -- наши глобалы ресурса
-globals = { "CW", "CW_CONFIG", "CW_RULES" }
+globals = { "CW", "CW_CONFIG", "CW_RULES", "CW_ECONOMY", CW_LOGISTICS }
 
 -- API платформы: только читаем
 read_globals = {

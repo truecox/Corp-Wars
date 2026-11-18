@@ -34,13 +34,20 @@ local function effectiveConfig()
     return eff
 end
 
--- СИМУЛЯЦИЯ присутствия сторон в зоне. Заглушка до реальной зоны/игроков:
--- в зоне только simLeader. Позже заменить на countPlayersInZone (Ф1.3.1).
-local function simulatedCounts(cfg)
-    local counts = {}
-    for _, f in ipairs(cfg.factions) do counts[f.id] = 0 end
-    counts[Match.current.simLeader] = 3
-    return counts
+-- Собираем ростер: faction/alive из CW.players, позиция — с сервера.
+-- Open77.players.position проверен по примеру в ui-kit.md.
+local function buildRoster()
+    local roster = {}
+    for pid, p in pairs(CW.players) do
+        if p.faction then
+            local at = Open77.players.position(pid)
+            if at then
+                roster[#roster + 1] = { id = pid, faction = p.faction,
+                                        pos = at, alive = p.alive }
+            end
+        end
+    end
+    return roster
 end
 
 -- ------------------------------------------------------------------ lifecycle
@@ -76,8 +83,13 @@ function Match.create(params)
         params    = { tickSeconds = tickSeconds, scoreTarget = scoreTarget, maxTicks = maxTicks },
         startedAt = math.floor(Open77.time.unix()),
     }
-    for _, f in ipairs(Config.factions) do
-        Match.current.score[f.id] = 0
+    for _, entry in ipairs(inside) do
+        local p = entry.player
+        local w = CW.players[p.id].wallet
+        local afk = CW_ECONOMY.afkState(w, cfg, now)
+        local opts = CW_ZONE.presence(m.zone, p, now, cfg, afk.blocked)
+        opts.tick = m.ticks
+        CW_ECONOMY.tickPresence(w, cfg, opts)
     end
 
     print(("[cw.match] создан id=%s tick=%ds target=%d maxTicks=%d simLeader=%s")
@@ -122,12 +134,12 @@ local function doTick()
     m.ticks   = m.ticks + 1
     m.elapsed = m.elapsed + cfg.match.tickSeconds
 
-    -- Кто держит зону (симуляция; позже — countPlayersInZone, Ф1.3.1).
-    local counts = simulatedCounts(cfg)
-    local leader = Rules.tickScore(counts, cfg)
-    if leader then
-        m.score[leader] = (m.score[leader] or 0) + (cfg.match.pointsPerTick or 1)
-    end
+        local weighted = CW_ZONE.counts(m.zone, buildRoster(), cfg)
+        local leader = Rules.tickScore(weighted, cfg)
+        if leader then
+            m.score[leader] = m.score[leader] + 1
+            m.lastHoldTick[leader] = m.ticks
+        end
 
     print(("[cw.match] тик=%d/%d elapsed=%ds leader=%s score={%s}")
         :format(m.ticks, cfg.match.maxTicks, m.elapsed, tostring(leader), scoreToString(m)))

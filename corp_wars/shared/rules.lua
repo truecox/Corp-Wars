@@ -121,6 +121,63 @@ function Rules.matchDuration(config)
   return config.match.tickSeconds * config.match.maxTicks
 end
 
+-- ------------------------------------------------------------------
+-- Состав матча: люди и боты (Ф1.2.2, Ф1.2.3)
+-- comp = { humans = { arasaka = N, ... }, bots = { arasaka = N, ... } }
+-- ------------------------------------------------------------------
+
+-- Новое состояние состава: людей нет, боты по целевому числу на каждую сторону.
+function Rules.newComposition(config)
+    local comp = { humans = {}, bots = {} }
+    for _, f in ipairs(config.factions) do
+        comp.humans[f.id] = 0
+        comp.bots[f.id] = Rules.botsTarget(0, config)
+    end
+    return comp
+end
+
+-- Живой игрок заходит в команду.
+-- Проверяет баланс живых; при входе вытесняет одного бота (Ф1.2.3).
+-- Возвращает: успех, причина отказа (или nil), список действий для сервера.
+-- Действия сервер исполнит, когда подключим реальных ботов.
+function Rules.playerJoin(factionId, comp, config)
+    if not Rules.canJoinTeam(factionId, comp.humans, config) then
+        return false, "balance", {}
+    end
+    local actions = {}
+    comp.humans[factionId] = comp.humans[factionId] + 1
+    -- Вытесняем ботов до целевого числа (обычно одного).
+    local target = Rules.botsTarget(comp.humans[factionId], config)
+    while comp.bots[factionId] > target do
+        comp.bots[factionId] = comp.bots[factionId] - 1
+        actions[#actions + 1] = { type = "despawnBot", faction = factionId }
+    end
+    return true, nil, actions
+end
+
+-- Живой игрок выходит из команды: его замещает бот (Ф1.2.3).
+-- Возвращает список действий для сервера.
+function Rules.playerLeave(factionId, comp, config)
+    local actions = {}
+    if comp.humans[factionId] > 0 then
+        comp.humans[factionId] = comp.humans[factionId] - 1
+    end
+    local target = Rules.botsTarget(comp.humans[factionId], config)
+    while comp.bots[factionId] < target do
+        comp.bots[factionId] = comp.bots[factionId] + 1
+        actions[#actions + 1] = { type = "spawnBot", faction = factionId }
+    end
+    return actions
+end
+
+-- Общие числа для метрик матча (Ф1.6.3: число игроков, доля ботов).
+function Rules.compositionTotals(comp)
+    local humans, bots = 0, 0
+    for _, h in pairs(comp.humans) do humans = humans + h end
+    for _, b in pairs(comp.bots) do bots = bots + b end
+    return humans, bots
+end
+
 -- Глобал для ресурса (shared_script) и возврат для тестов (dofile)
 CW_RULES = Rules
 return Rules

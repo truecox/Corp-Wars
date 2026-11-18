@@ -12,6 +12,9 @@ dependency "open77_notifications >=1.0.0"
 -- числа геймплея (шарится между сервером и клиентом)
 shared_script  "shared/config.lua"
 shared_script  "shared/rules.lua"
+shared_script  "shared/economy.lua"
+shared_script  "shared/logistics.lua"
+shared_script  "shared/items.lua"
 
 -- серверная логика: авторитет матча, экономика, прогрессия
 server_script  "server/main.lua"
